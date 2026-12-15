@@ -1,14 +1,50 @@
 {
-  "name": "typex",
-  "private": true,
+  "name": "@samqbit/typex",
   "version": "0.1.0",
+  "description": "TypeX — Desktop typing throughput benchmark, External Paced, External Bulk, and calibrated Human Mode for macOS",
+  "license": "MIT",
+  "author": "samqbit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/samqbit/typex.git"
+  },
+  "homepage": "https://github.com/samqbit/typex#readme",
+  "bugs": {
+    "url": "https://github.com/samqbit/typex/issues"
+  },
+  "keywords": [
+    "typing",
+    "benchmark",
+    "macos",
+    "accessibility",
+    "vite",
+    "react",
+    "typescript"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist/",
+    "src/",
+    "macos/",
+    "public/",
+    "index.html",
+    "README.md",
+    "BENCHMARK.md",
+    "LICENSE",
+    "CONTRIBUTING.md",
+    "tsconfig.json",
+    "vite.config.ts"
+  ],
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "package:macos": "bash macos/package.sh"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5",

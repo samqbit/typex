@@ -1,6 +1,23 @@
 # TypeX
 
-TypeX is a desktop-first React and TypeScript app for measuring automated typing throughput. This MVP runs locally in a browser. Vite builds the frontend, Tailwind CSS and custom styles define the interface, and Recharts renders completed runs. The fonts and artwork ship locally.
+TypeX is an open-source macOS desktop and React/TypeScript workbench for verified typing throughput benchmarking and authorized macOS Accessibility automation across four isolated execution modes: **Native Benchmark**, **External Paced**, **External Bulk**, and **Human Mode**.
+
+## Download & Packages
+
+Prebuilt packages and checksums are published on [GitHub Releases](https://github.com/samqbit/typex/releases):
+
+- **macOS Desktop DMG (`arm64`)**: `TypeX-0.1.0-macos-arm64.dmg` (contains `TypeX.app` and `TypeX Test Pad.app`)
+- **macOS Archive (`arm64`)**: `TypeX-0.1.0-macos-arm64.zip`
+- **Web Static Bundle**: `typex-0.1.0-web.tar.gz`
+- **npm Package (`@samqbit/typex`)**: available as `.tgz` release asset and via GitHub Packages (`https://npm.pkg.github.com`)
+- **Checksums**: `SHA256SUMS.txt`
+
+To build all release packages locally on macOS:
+
+```sh
+npm ci
+npm run package:macos
+```
 
 ## Run and verify
 
@@ -55,8 +72,12 @@ The native adapter inserts text into a visible read-only textarea and reads the 
 
 ### External integration and macOS host
 
-External Automation runs through the native macOS `WKWebView` host (`macos/build.sh` → `build/TypeX.app`) using Accessibility text insertion (`kAXSelectedTextAttribute`) with full-document `kAXValueAttribute` readback verification. Supported targets are `TypeX Test Pad` (`local.typex.testpad`) and `TextEdit` (`com.apple.TextEdit`). Each session requires explicit target and text authorization, foreground focus with the caret at the end of a plain-text editor, and `RunPanel` `Begin` / `Pause` / `Resume` / `Stop` controls that leave the destination app in the foreground. There is no global `CGEvent` keyboard injection or detection bypass.
+External Paced, External Bulk, and Human Mode run through the native macOS `WKWebView` host (`macos/build.sh` → `build/TypeX.app`) using macOS Accessibility APIs with readback verification (`kAXSelectedTextAttribute` on native editors `TypeX Test Pad` / `TextEdit`, and commit-verified `kAXValueAttribute` on browser editors `Google Chrome`, `Opera GX`, and `Safari`). Each session requires explicit target and text authorization, foreground focus with the caret at the end of the editor, and `RunPanel` `Begin` / `Pause` / `Resume` / `Stop` controls that keep the destination app in the foreground. There is no global `CGEvent` injection, clipboard workaround, or permission bypass.
 
 By default, `macos/build.sh` ad-hoc signs both bundles (`codesign --force --sign -`), which sets a per-build `cdhash` designated requirement. Rebuilding `TypeX.app` without a stable certificate (`TYPEX_SIGN_IDENTITY`) changes its `CDHash` and can invalidate existing macOS Accessibility trust; if Accessibility remains denied after clicking **Refresh**, remove and re-add `TypeX` in **System Settings → Privacy & Security → Accessibility**, then quit and reopen `TypeX.app`.
 
-The speed preference is shared. Analytics stay separate by mode. Add a local SQLite repository for settings and completed results when persistence is needed. Tauri packaging is deferred. Keep the engine in TypeScript and profile real workloads before considering native code. There is no cloud backend.
+The speed preference is shared. Analytics stay separate by mode (`native`, `external`, `bulk`, `human`). There is no cloud backend.
+
+## License & Contributing
+
+TypeX is licensed under the [MIT License](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
