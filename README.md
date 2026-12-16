@@ -6,10 +6,10 @@ TypeX is an open-source macOS desktop and React/TypeScript workbench for verifie
 
 Prebuilt packages and checksums are published on [GitHub Releases](https://github.com/samqbit/typex/releases):
 
-- **macOS Desktop DMG (`arm64`)**: `TypeX-0.1.0-macos-arm64.dmg` (contains `TypeX.app` and `TypeX Test Pad.app`; build `v0.2.0` locally via `npm run package:macos`)
-- **macOS Archive (`arm64`)**: `TypeX-0.1.0-macos-arm64.zip`
-- **Web Static Bundle**: `typex-0.1.0-web.tar.gz`
-- **npm Package (`@samqbit/typex`)**: available as `.tgz` release asset and via GitHub Packages (`https://npm.pkg.github.com`)
+- **macOS Desktop DMG (`arm64`)**: `TypeX-0.2.0-macos-arm64.dmg` (contains `TypeX.app` and `TypeX Test Pad.app`)
+- **macOS Archive (`arm64`)**: `TypeX-0.2.0-macos-arm64.zip`
+- **Web Static Bundle**: `typex-0.2.0-web.tar.gz`
+- **npm Package (`@samqbit/typex`)**: available as `samqbit-typex-0.2.0.tgz` release asset and via GitHub Packages (`https://npm.pkg.github.com`)
 - **Checksums**: `SHA256SUMS.txt`
 
 To build all release packages locally on macOS:
