@@ -24,7 +24,9 @@ export function Performance({
         ? '#38bdf8'
         : mode === 'human'
           ? '#f59e0b'
-          : '#be9aff'
+          : mode === 'ocr'
+            ? '#2dd4bf'
+            : '#be9aff'
   return (
     <div className={'report ' + mode}>
       <PerformanceSummary history={history} mode={mode} setMode={setMode} />
@@ -34,7 +36,9 @@ export function Performance({
             ? 'Verified Bulk WPM'
             : mode === 'human'
               ? 'Human Mode WPM'
-              : 'Measured WPM'}
+              : mode === 'ocr'
+                ? 'Live OCR Delivery WPM'
+                : 'Measured WPM'}
         </h2>
         {sessions.length ? (
           <>
@@ -93,18 +97,17 @@ export function Performance({
                         'Run',
                         'Finished',
                         'Target WPM',
+                        'Raw WPM',
+                        'Net WPM',
                         'Gross WPM',
-                        'Net verified WPM',
                         'Corr. overhead',
                         'Consistency',
                         'Timing CV',
-                        'Raw accuracy',
-                        'Final accuracy',
-                        'Errors introduced',
-                        'Errors corrected',
-                        'Errors remaining',
-                        'Avg corr.',
-                        'Pauses',
+                        'Bursts / pauses',
+                        'First-Att. Acc.',
+                        'Final Acc.',
+                        'Intentional / Accid.',
+                        'Corrected / Left',
                         'Time',
                       ].map((label) => (
                         <th key={label}>{label}</th>
@@ -118,8 +121,9 @@ export function Performance({
                           <td>#{i + 1}</td>
                           <td>{dateTime(item.finishedAt)}</td>
                           <td>{item.targetWpm}</td>
+                          <td>{metric(item.human?.rawWpm ?? null)}</td>
+                          <td>{metric(item.human?.netWpm ?? item.wpm)}</td>
                           <td>{metric(item.human?.grossWpm ?? null)}</td>
-                          <td>{metric(item.wpm)}</td>
                           <td>
                             {item.human
                               ? (item.human.correctionOverheadMs / 1000).toFixed(2) + 's'
@@ -127,18 +131,67 @@ export function Performance({
                           </td>
                           <td>{item.human?.consistency ?? '—'}</td>
                           <td>{item.human?.timingCV != null ? item.human.timingCV.toFixed(3) : '—'}</td>
-                          <td>{item.human?.rawAccuracy != null ? metric(item.human.rawAccuracy) + '%' : '—'}</td>
-                          <td>{item.human?.finalAccuracy != null ? metric(item.human.finalAccuracy) + '%' : metric(item.accuracy) + '%'}</td>
-                          <td>{item.human?.errorsIntroduced ?? '—'}</td>
-                          <td>{item.human?.errorsCorrected ?? '—'}</td>
-                          <td>{item.human?.uncorrectedErrors ?? '—'}</td>
                           <td>
-                            {item.human?.correctionDelayMs != null
-                              ? Math.round(item.human.correctionDelayMs) + ' ms'
+                            {item.human
+                              ? `${item.human.burstCount ?? 0}B · ${item.human.shortPauseCount ?? 0}S/${item.human.longPauseCount ?? 0}L`
                               : '—'}
                           </td>
                           <td>
-                            {item.human ? (item.human.pauseDurationMs / 1000).toFixed(2) + 's' : '—'}
+                            {item.human?.firstAttemptAccuracy != null
+                              ? metric(item.human.firstAttemptAccuracy) + '%'
+                              : item.human?.rawAccuracy != null
+                                ? metric(item.human.rawAccuracy) + '%'
+                                : '—'}
+                          </td>
+                          <td>{item.human?.finalAccuracy != null ? metric(item.human.finalAccuracy) + '%' : metric(item.accuracy) + '%'}</td>
+                          <td>{`${item.human?.intentionalMistakes ?? item.human?.errorsIntroduced ?? 0} / ${item.human?.accidentalMismatches ?? 0}`}</td>
+                          <td>{`${item.human?.errorsCorrected ?? 0} / ${item.human?.uncorrectedErrors ?? 0}`}</td>
+                          <td>{(item.elapsedMs / 1000).toFixed(2)}s</td>
+                        </tr>
+                      ))
+                      .reverse()}
+                  </tbody>
+                </table>
+              ) : mode === 'ocr' ? (
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        'Run',
+                        'Finished',
+                        'Delivery engine',
+                        'Target WPM',
+                        'Actual WPM',
+                        'Detected',
+                        'New',
+                        'Verified',
+                        'Dup. prevented',
+                        'Held',
+                        'OCR conf.',
+                        'Active time',
+                      ].map((label) => (
+                        <th key={label}>{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sessions
+                      .map((item, i) => (
+                        <tr key={i}>
+                          <td>#{i + 1}</td>
+                          <td>{dateTime(item.finishedAt)}</td>
+                          <td>{item.ocr?.typingMode === 'human' ? 'Human Mode' : 'External Paced'}</td>
+                          <td>{item.targetWpm}</td>
+                          <td>{metric(item.wpm)}</td>
+                          <td>{item.ocr?.charsDetected ?? item.total}</td>
+                          <td>{item.ocr?.charsNew ?? item.total}</td>
+                          <td>{item.ocr?.charsVerified ?? item.delivered}</td>
+                          <td>{item.ocr?.duplicatesPrevented ?? 0}</td>
+                          <td>{item.ocr?.charsHeld ?? 0}</td>
+                          <td>
+                            {item.ocr?.meanConfidence != null
+                              ? Math.round(item.ocr.meanConfidence * 100) + '%'
+                              : '—'}
                           </td>
                           <td>{(item.elapsedMs / 1000).toFixed(2)}s</td>
                         </tr>

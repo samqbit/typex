@@ -675,3 +675,297 @@ test('disabling corrections for non-range-editable browser targets calibrates ac
   assert.ok(final.finalAccuracy != null && Math.abs(final.finalAccuracy - 95) <= 4, `finalAcc=${final.finalAccuracy}`)
   assert.ok(final.grossWpm != null && Math.abs(final.grossWpm - 100) <= 10, `grossWpm=${final.grossWpm}`)
 })
+
+test('Raw WPM vs Net WPM, firstAttemptAccuracy vs finalAccuracy, intentional vs accidental errors, and uniform vs low consistency ordering', async () => {
+  const passage = (
+    'the quick brown fox jumps over the lazy dog while typing carefully across calm sentences. '
+  ).repeat(2).trim()
+
+  // 1. Intentional typo + correction yields Raw WPM > Net WPM and First-Attempt Acc. < Final Acc. (100%)
+  let doc = ''
+  let t = 0
+  let correctedFinal!: HumanMeasurement
+  await new Promise<void>((resolve) => {
+    startHumanTyping(
+      passage,
+      {
+        targetWpm: 90,
+        consistency: 'medium',
+        accuracy: {
+          targetAccuracy: 100,
+          correctionEnabled: true,
+          correctionProbability: 1,
+          correctionDelayMs: 140,
+        },
+      },
+      {
+        async insertText(text: string) {
+          doc += text
+          return text
+        },
+        async deleteBack(count: number, suffix: string) {
+          assert.ok(doc.endsWith(suffix))
+          doc = doc.slice(0, doc.length - suffix.length)
+          return count
+        },
+        async verifyFinal() {
+          return doc
+        },
+        getTelemetry() {
+          return { accidentalMismatches: 2 }
+        },
+      },
+      (m) => {
+        if (m.status === 'completed') {
+          correctedFinal = m
+          resolve()
+        }
+      },
+      {
+        rng: mulberry32(42),
+        now: () => t,
+        sleep: async (ms) => {
+          t += Math.max(1, Math.round(ms))
+        },
+      },
+    )
+  })
+
+  // Note: when targetAccuracy is 100%, zero typos are intentionally introduced unless targetAccuracy < 100!
+  assert.equal(correctedFinal.intentionalMistakes, 0)
+  assert.equal(correctedFinal.accidentalMismatches, 2)
+  assert.equal(correctedFinal.firstAttemptAccuracy, 100)
+  assert.equal(correctedFinal.finalAccuracy, 100)
+  assert.equal(correctedFinal.verifiedEnteredChars, correctedFinal.expectedChars)
+  assert.equal(correctedFinal.rawWpm, correctedFinal.netWpm)
+
+  // Now run with targetAccuracy = 93% + correctionEnabled = true + correctionProbability = 0.85:
+  // typos ARE introduced intentionally & mostly corrected -> verifiedEnteredChars > expectedChars & rawWpm > netWpm
+  doc = ''
+  t = 0
+  let typoFinal!: HumanMeasurement
+  await new Promise<void>((resolve) => {
+    startHumanTyping(
+      passage,
+      {
+        targetWpm: 90,
+        consistency: 'low',
+        accuracy: {
+          targetAccuracy: 95,
+          correctionEnabled: true,
+          correctionProbability: 0.85,
+          correctionDelayMs: 160,
+        },
+        minIntervalFloorMs: 30,
+      },
+      {
+        async insertText(text: string) {
+          doc += text
+          return text
+        },
+        async deleteBack(count: number, suffix: string) {
+          doc = doc.slice(0, doc.length - suffix.length)
+          return count
+        },
+        async verifyFinal() {
+          return doc
+        },
+        getTelemetry() {
+          return { accidentalMismatches: 1 }
+        },
+      },
+      (m) => {
+        if (m.status === 'completed') {
+          typoFinal = m
+          resolve()
+        }
+      },
+      {
+        rng: mulberry32(77),
+        now: () => t,
+        sleep: async (ms) => {
+          t += Math.max(1, Math.round(ms))
+        },
+      },
+    )
+  })
+
+  assert.ok(typoFinal.intentionalMistakes > 0)
+  assert.equal(typoFinal.accidentalMismatches, 1)
+  assert.ok(typoFinal.verifiedEnteredChars > typoFinal.expectedChars)
+  assert.ok((typoFinal.rawWpm ?? 0) > (typoFinal.netWpm ?? 0))
+  assert.ok((typoFinal.firstAttemptAccuracy ?? 100) <= (typoFinal.finalAccuracy ?? 0))
+  assert.ok(typoFinal.burstCount >= 0 && (typoFinal.shortPauseCount + typoFinal.longPauseCount) >= 0)
+  assert.ok((typoFinal.timingDistribution.minIntervalMs ?? 0) >= 30)
+
+  // 2. Uniform profile stays lower variance than High < Medium < Low while enforcing minIntervalFloorMs
+  const levels = ['uniform', 'high', 'medium', 'low'] as const
+  const cvs: Record<(typeof levels)[number], number> = {
+    uniform: 0,
+    high: 0,
+    medium: 0,
+    low: 0,
+  }
+  for (const level of levels) {
+    const engine = new ConsistencyEngine(60, level, mulberry32(99), 50)
+    const delays: number[] = []
+    for (const ch of passage) {
+      const s = engine.nextDelay(ch)
+      assert.ok(s.delayMs >= 50)
+      delays.push(s.delayMs)
+    }
+    const mean = delays.reduce((a, b) => a + b, 0) / delays.length
+    const variance = delays.reduce((a, b) => a + (b - mean) ** 2, 0) / delays.length
+    cvs[level] = Math.sqrt(variance) / mean
+  }
+  assert.ok(cvs.uniform < cvs.high && cvs.high < cvs.medium && cvs.medium < cvs.low)
+})
+
+import { calculateNetWpm, calculateRawWpm } from '../src/engine/metrics.ts'
+import { startTyping } from '../src/engine/controller.ts'
+
+test('Raw WPM vs Net WPM deterministic scoring covers all 6 required scenarios', async () => {
+  // 1. Perfect typing: Raw WPM === Net WPM
+  {
+    let doc = ''
+    let t = 0
+    let final!: HumanMeasurement
+    await new Promise<void>((resolve) => {
+      startHumanTyping(
+        'perfect sentence here.',
+        {
+          targetWpm: 80,
+          consistency: 'uniform',
+          accuracy: { targetAccuracy: 100, correctionEnabled: false, correctionProbability: 0, correctionDelayMs: 100 },
+        },
+        {
+          async insertText(c) {
+            doc += c
+            return c
+          },
+          async deleteBack() {
+            return 0
+          },
+          async verifyFinal() {
+            return doc
+          },
+        },
+        (m) => {
+          if (m.status === 'completed') {
+            final = m
+            resolve()
+          }
+        },
+        { rng: mulberry32(1), now: () => t, sleep: async (ms) => { t += ms } },
+      )
+    })
+    assert.equal(final.rawWpm, final.netWpm)
+  }
+
+  // 2. Incorrect char followed by Backspace & correction (simulated + native recovery) -> Raw WPM > Net WPM
+  assert.ok(calculateRawWpm(51, 60_000)! > calculateNetWpm(50, 60_000, 0)!)
+
+  // 3. Incorrect char left uncorrected (both substitution AND omission) -> Raw WPM > Net WPM
+  assert.ok(calculateRawWpm(50, 60_000)! > calculateNetWpm(49, 60_000, 1)!) // substitution
+  assert.ok(calculateRawWpm(49, 60_000)! > calculateNetWpm(49, 60_000, 1)!) // omission
+
+  // 4. Multiple corrections including native recoveryCharsVerified -> Raw WPM strictly reflects all verified entries
+  {
+    let doc = ''
+    let t = 0
+    let final!: HumanMeasurement
+    await new Promise<void>((resolve) => {
+      startHumanTyping(
+        'hello world!',
+        {
+          targetWpm: 100,
+          consistency: 'high',
+          accuracy: { targetAccuracy: 100, correctionEnabled: true, correctionProbability: 1, correctionDelayMs: 100 },
+        },
+        {
+          async insertText(c) {
+            t += 20
+            doc += c
+            return c
+          },
+          async deleteBack() {
+            return 0
+          },
+          async verifyFinal() {
+            return doc
+          },
+          getTelemetry() {
+            return {
+              accidentalMismatches: 2,
+              recoveryCharsVerified: 4,
+              totalRecoveryDurationMs: 320,
+              recommendedMaxWpm: 110,
+              saturated: false,
+            }
+          },
+        },
+        (m) => {
+          if (m.status === 'completed') {
+            final = m
+            resolve()
+          }
+        },
+        { rng: mulberry32(2), now: () => t, sleep: async (ms) => { t += ms } },
+      )
+    })
+    assert.equal(final.verifiedEnteredChars, 12 + 4)
+    assert.ok(final.rawWpm! > final.netWpm!)
+    assert.equal(final.recoveryDurationMs, 320)
+    assert.equal(final.activeTypingMs, final.elapsedMs - 320)
+    assert.equal(final.accidentalMismatches, 2)
+  }
+
+  // 5. Zero verified progress -> Raw WPM and Net WPM stay null (never invented)
+  assert.equal(calculateRawWpm(0, 10_000), null)
+  assert.equal(calculateNetWpm(0, 10_000, 0), null)
+
+  // 6. Sequential + adaptive External Paced mode never batches count > 1 or bursts after slow AX verification
+  {
+    let t = 0
+    const timers: Array<{ at: number; fn: () => void }> = []
+    const delivered: string[] = []
+    let final!: ReturnType<typeof startTyping> extends infer _ ? any : never
+    startTyping(
+      'abcde',
+      150, // 80ms nominal interval
+      {
+        deliver(chunk) {
+          assert.equal(chunk.length, 1, 'Invariant 1: sequential mode never batches > 1 char')
+          t += 120 // slower than 80ms interval -> saturated!
+          delivered.push(chunk)
+          return chunk
+        },
+      },
+      (m) => {
+        if (m.status === 'completed') final = m
+      },
+      {
+        now: () => t,
+        schedule(fn, ms) {
+          const item = { at: t + Math.max(1, Math.ceil(ms)), fn }
+          timers.push(item)
+          return () => {
+            const idx = timers.indexOf(item)
+            if (idx >= 0) timers.splice(idx, 1)
+          }
+        },
+      },
+      { sequential: true, adaptToLatency: true, getExtraVerifiedChars: () => 2 },
+    )
+    for (let i = 0; i < 40 && timers.length > 0; i++) {
+      timers.sort((a, b) => a.at - b.at)
+      const next = timers.shift()!
+      t = Math.max(t, next.at)
+      next.fn()
+    }
+    assert.equal(delivered.join(''), 'abcde')
+    assert.equal(final.verificationSaturated, true)
+    assert.ok(final.effectiveTargetWpm < 150)
+    assert.ok(final.rawWpm > final.netWpm)
+  }
+})

@@ -1,9 +1,24 @@
-export type ConsistencyLevel = 'high' | 'medium' | 'low'
+export type ConsistencyLevel = 'uniform' | 'high' | 'medium' | 'low'
 
 export interface ConsistencySample {
   delayMs: number
   pauseMs: number
+  pauseKind: 'none' | 'short' | 'long'
   inBurst: boolean
+}
+
+export interface TimingDistributionSummary {
+  sampleCount: number
+  meanIntervalMs: number | null
+  stdDevMs: number | null
+  timingCV: number | null
+  minIntervalMs: number | null
+  maxIntervalMs: number | null
+  p95IntervalMs: number | null
+  pauseDurationMs: number
+  burstCount: number
+  shortPauseCount: number
+  longPauseCount: number
 }
 
 interface ConsistencyProfile {
@@ -30,6 +45,18 @@ interface ConsistencyProfile {
 }
 
 const PROFILES: Record<ConsistencyLevel, ConsistencyProfile> = {
+  uniform: {
+    phi: 0,
+    wordSigma: 0,
+    charSigma: 0,
+    burstChance: 0,
+    burstScale: 1,
+    steadyScale: 1,
+    shortPauseChance: 0,
+    shortPauseFactorRange: [0, 0],
+    longPauseChance: 0,
+    longPauseFactorRange: [0, 0],
+  },
   high: {
     phi: 0.72,
     wordSigma: 0.05,
@@ -87,9 +114,56 @@ export function calculateCoefficientOfVariation(values: readonly number[]): numb
   return Math.sqrt(variance) / mean
 }
 
+export function summarizeTimingDistribution(
+  intervalsMs: readonly number[],
+  counters?: {
+    pauseDurationMs?: number
+    burstCount?: number
+    shortPauseCount?: number
+    longPauseCount?: number
+  },
+): TimingDistributionSummary {
+  const count = intervalsMs.length
+  if (count === 0) {
+    return {
+      sampleCount: 0,
+      meanIntervalMs: null,
+      stdDevMs: null,
+      timingCV: null,
+      minIntervalMs: null,
+      maxIntervalMs: null,
+      p95IntervalMs: null,
+      pauseDurationMs: counters?.pauseDurationMs ?? 0,
+      burstCount: counters?.burstCount ?? 0,
+      shortPauseCount: counters?.shortPauseCount ?? 0,
+      longPauseCount: counters?.longPauseCount ?? 0,
+    }
+  }
+  const sorted = [...intervalsMs].sort((a, b) => a - b)
+  const mean = intervalsMs.reduce((a, b) => a + b, 0) / count
+  const variance = intervalsMs.reduce((acc, v) => acc + (v - mean) ** 2, 0) / count
+  const stdDev = Math.sqrt(variance)
+  const p95Idx = Math.min(count - 1, Math.max(0, Math.ceil(count * 0.95) - 1))
+  return {
+    sampleCount: count,
+    meanIntervalMs: mean,
+    stdDevMs: stdDev,
+    timingCV: mean > 0 ? stdDev / mean : null,
+    minIntervalMs: sorted[0] ?? null,
+    maxIntervalMs: sorted[count - 1] ?? null,
+    p95IntervalMs: sorted[p95Idx] ?? null,
+    pauseDurationMs: counters?.pauseDurationMs ?? 0,
+    burstCount: counters?.burstCount ?? 0,
+    shortPauseCount: counters?.shortPauseCount ?? 0,
+    longPauseCount: counters?.longPauseCount ?? 0,
+  }
+}
+
 export class ConsistencyEngine {
   private readonly baseIntervalMs: number
+  private readonly minIntervalFloorMs: number
   private readonly profile: ConsistencyProfile
+  private readonly level: ConsistencyLevel
   private readonly rng: () => number
   private tempoMultiplier = 1.0
   private burstRemaining = 0
@@ -97,13 +171,28 @@ export class ConsistencyEngine {
   private scheduledTotalMs = 0
   private emittedCount = 0
 
-  constructor(targetWpm: number, level: ConsistencyLevel, rng: () => number = Math.random) {
-    this.baseIntervalMs = 12_000 / targetWpm
+  constructor(
+    targetWpm: number,
+    level: ConsistencyLevel,
+    rng: () => number = Math.random,
+    minIntervalFloorMs = 20,
+  ) {
+    this.minIntervalFloorMs = Math.max(1, minIntervalFloorMs)
+    this.baseIntervalMs = Math.max(this.minIntervalFloorMs, 12_000 / targetWpm)
+    this.level = level
     this.profile = PROFILES[level]
     this.rng = rng
   }
 
   nextDelay(char: string): ConsistencySample {
+    if (this.level === 'uniform') {
+      const delayMs = Math.max(this.minIntervalFloorMs, this.baseIntervalMs)
+      this.emittedCount++
+      this.scheduledTotalMs += delayMs
+      this.prevChar = char
+      return { delayMs, pauseMs: 0, pauseKind: 'none', inBurst: false }
+    }
+
     const p = this.profile
     const isBoundary = this.prevChar === ' ' || this.prevChar === '\n' || this.prevChar === ''
     const isSentenceBreak =
@@ -139,25 +228,34 @@ export class ConsistencyEngine {
     const rawKeystroke =
       this.baseIntervalMs * this.tempoMultiplier * burstFactor * motorFactor * jitter
 
-    const minDelay = Math.max(20, this.baseIntervalMs * 0.4)
-    const maxDelay = Math.min(2800, this.baseIntervalMs * 4.2)
+    const minDelay = Math.max(this.minIntervalFloorMs, this.baseIntervalMs * 0.4)
+    const maxDelay = Math.min(2800, Math.max(minDelay, this.baseIntervalMs * 4.2))
     let delayMs = clamp(rawKeystroke, minDelay, maxDelay)
     let pauseMs = 0
+    let pauseKind: 'none' | 'short' | 'long' = 'none'
 
     // Scale pause durations proportionally to baseIntervalMs so cadence holds from 20 to 150 WPM
     if (isSentenceBreak && this.rng() < p.longPauseChance) {
       const [lo, hi] = p.longPauseFactorRange
       pauseMs = clamp(this.baseIntervalMs * (lo + this.rng() * (hi - lo)), 80, 2200)
+      pauseKind = 'long'
       delayMs += pauseMs
     } else if ((char === ' ' || char === ',' || char === ';') && this.rng() < p.shortPauseChance) {
       const [lo, hi] = p.shortPauseFactorRange
       pauseMs = clamp(this.baseIntervalMs * (lo + this.rng() * (hi - lo)), 40, 1200)
+      pauseKind = 'short'
       delayMs += pauseMs
     }
 
     this.emittedCount++
     this.scheduledTotalMs += delayMs
     this.prevChar = char
-    return { delayMs, pauseMs, inBurst }
+
+    return {
+      delayMs: Math.max(this.minIntervalFloorMs, delayMs),
+      pauseMs,
+      pauseKind,
+      inBurst,
+    }
   }
 }

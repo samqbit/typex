@@ -1,4 +1,4 @@
-import { calculateAccuracy, calculateWpm } from './metrics.ts'
+import { calculateAccuracy, calculateNetWpm, calculateRawWpm, calculateWpm } from './metrics.ts'
 import { adaptiveScheduler, MIN_WPM } from './scheduler.ts'
 
 export type Status = 'running' | 'paused' | 'completed' | 'stopped' | 'failed'
@@ -16,6 +16,10 @@ export interface Measurement {
   incorrect: number
   accuracy: number | null
   wpm: number | null
+  rawWpm?: number | null
+  netWpm?: number | null
+  effectiveTargetWpm?: number | null
+  verificationSaturated?: boolean
   meanLatencyMs: number | null
   maxLatencyMs: number | null
   meanLagMs: number | null
@@ -79,9 +83,17 @@ export function createSession(target: string, targetWpm = MIN_WPM, durationMs?: 
     if (received.length !== expected.length) throw new Error('The target did not confirm all input.')
   }
 
-  function measure(elapsedMs: number, status: Status, error?: string): Measurement {
+  function measure(
+    elapsedMs: number,
+    status: Status,
+    error?: string,
+    extra?: { extraVerifiedChars?: number; effectiveTargetWpm?: number | null; verificationSaturated?: boolean },
+  ): Measurement {
     const due = Math.min(total, scheduler.dueCount(elapsedMs))
     const active = status === 'running' || status === 'paused'
+    const incorrect = Math.max(0, delivered - correct)
+    const verifiedEntered = delivered + (extra?.extraVerifiedChars ?? 0)
+    const wpm = calculateWpm(correct, elapsedMs)
     return {
       elapsedMs,
       status,
@@ -93,9 +105,13 @@ export function createSession(target: string, targetWpm = MIN_WPM, durationMs?: 
       correct,
       delayed,
       error,
-      incorrect: delivered - correct,
+      incorrect,
       scheduledWpm: calculateWpm(scheduled, elapsedMs),
-      wpm: calculateWpm(correct, elapsedMs),
+      wpm,
+      rawWpm: calculateRawWpm(verifiedEntered, elapsedMs),
+      netWpm: calculateNetWpm(correct, elapsedMs, incorrect),
+      effectiveTargetWpm: extra?.effectiveTargetWpm ?? targetWpm,
+      verificationSaturated: extra?.verificationSaturated ?? false,
       accuracy: calculateAccuracy(correct, delivered),
       meanLatencyMs: batches ? latency / batches : null,
       maxLatencyMs: batches ? maxLatency : null,

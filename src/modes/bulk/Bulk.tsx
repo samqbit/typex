@@ -24,6 +24,7 @@ interface Props {
   save(result: Result): void
   history: Result[]
   open(): void
+  useCgEventTransport?: boolean
 }
 
 const sizePresets = [
@@ -59,7 +60,7 @@ function formatCps(value: number | null): string {
   return Math.round(value).toLocaleString('en-US') + ' chars/s'
 }
 
-export function Bulk({ passage, history, open, save }: Props) {
+export function Bulk({ passage, history, open, save, useCgEventTransport = false }: Props) {
   const [strategy, setStrategy] = useState<BulkStrategy>('single')
   const [source, setSource] = useState<Passage | 'Custom text'>(passage)
   const [custom, setCustom] = useState('')
@@ -73,6 +74,7 @@ export function Bulk({ passage, history, open, save }: Props) {
   const totalChars = useMemo(() => Array.from(target).length, [target])
 
   const {
+    transport,
     availability,
     connected,
     phase,
@@ -87,7 +89,7 @@ export function Bulk({ passage, history, open, save }: Props) {
     arm,
     stop,
     reset,
-  } = useBulk(target, strategy, save, DEFAULT_CHUNK_SIZE)
+  } = useBulk(target, strategy, save, DEFAULT_CHUNK_SIZE, useCgEventTransport)
 
   const active = phase !== 'idle'
   const valid = totalChars > 0
@@ -111,8 +113,11 @@ export function Bulk({ passage, history, open, save }: Props) {
 
   return (
     <div className="bulk">
-      <div className="page-head">
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1>External Bulk</h1>
+        <span className="hint">
+          Transport: {transport === 'cgevent' ? 'CGEvent Keyboard (Verified)' : 'Accessibility Insertion'}
+        </span>
       </div>
 
       <section className="panel detail">

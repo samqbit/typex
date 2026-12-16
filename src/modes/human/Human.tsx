@@ -28,9 +28,11 @@ interface Props {
   save(result: Result): void
   history: Result[]
   open(): void
+  useCgEventTransport?: boolean
 }
 
 const consistencyOptions: ReadonlyArray<{ id: ConsistencyLevel; label: string }> = [
+  { id: 'uniform', label: 'Uniform' },
   { id: 'high', label: 'High' },
   { id: 'medium', label: 'Medium' },
   { id: 'low', label: 'Low' },
@@ -48,7 +50,7 @@ function statusSummary(phase: string, state: HumanMeasurement | null): string {
   return `Typing · ${state.deliveredChars} / ${state.expectedChars} chars`
 }
 
-export function Human({ passage, history, open, save }: Props) {
+export function Human({ passage, history, open, save, useCgEventTransport = false }: Props) {
   const [speed, setSpeed] = useState(65)
   const [accuracyPreset, setAccuracyPreset] = useState<number | 'custom'>(97)
   const [customAccuracy, setCustomAccuracy] = useState('92')
@@ -82,6 +84,7 @@ export function Human({ passage, history, open, save }: Props) {
   )
 
   const {
+    transport,
     availability,
     connected,
     phase,
@@ -96,7 +99,7 @@ export function Human({ passage, history, open, save }: Props) {
     arm,
     stop,
     reset,
-  } = useHuman(target, humanConfig, save)
+  } = useHuman(target, humanConfig, save, useCgEventTransport)
 
   const active = phase !== 'idle'
   const valid = totalChars > 0 && accuracyValid && speed >= MIN_HUMAN_WPM && speed <= MAX_HUMAN_WPM
@@ -105,27 +108,21 @@ export function Human({ passage, history, open, save }: Props) {
   const progress = state && state.expectedChars > 0 ? Math.min(1, state.deliveredChars / state.expectedChars) : 0
 
   const readings = [
-    ['Target WPM', String(speed)],
+    ['Raw WPM', metric(state?.rawWpm ?? null)],
+    ['Net WPM', metric(state?.netWpm ?? state?.actualWpm ?? null)],
     ['Gross WPM', metric(state?.grossWpm ?? null)],
-    ['Net verified WPM', metric(state?.actualWpm ?? null)],
-    [
-      'Correction overhead',
-      state
-        ? (state.correctionOverheadMs / 1000).toFixed(2) +
-          's' +
-          (state.correctionOverheadPct != null
-            ? ' (' + state.correctionOverheadPct.toFixed(1) + '%)'
-            : '')
-        : '—',
-    ],
-    ['Raw accuracy', state?.rawAccuracy == null ? '—' : metric(state.rawAccuracy) + '%'],
-    ['Final accuracy', state?.finalAccuracy == null ? '—' : metric(state.finalAccuracy) + '%'],
+    ['First-Attempt Acc.', state?.firstAttemptAccuracy == null ? '—' : metric(state.firstAttemptAccuracy) + '%'],
+    ['Final Acc.', state?.finalAccuracy == null ? '—' : metric(state.finalAccuracy) + '%'],
+    ['Timing CV', state?.timingCV == null ? '—' : state.timingCV.toFixed(3)],
   ]
 
   return (
     <div className="human">
-      <div className="page-head">
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1>Human Mode</h1>
+        <span className="hint">
+          Transport: {transport === 'cgevent' ? 'CGEvent Keyboard' : 'Accessibility Insertion'}
+        </span>
       </div>
 
       <section className="panel detail">
@@ -512,8 +509,12 @@ export function Human({ passage, history, open, save }: Props) {
             <h2>{state.status === 'completed' ? 'Human session metrics' : 'Live & partial metrics'}</h2>
             <dl className="grid grid-cols-2 sm:grid-cols-5 gap-4 my-4">
               <div>
-                <dt>Errors introduced</dt>
-                <dd>{state.errorsIntroduced}</dd>
+                <dt>Intentional mistakes</dt>
+                <dd>{state.intentionalMistakes}</dd>
+              </div>
+              <div>
+                <dt>Accidental mismatches</dt>
+                <dd>{state.accidentalMismatches}</dd>
               </div>
               <div>
                 <dt>Errors corrected</dt>
@@ -522,6 +523,10 @@ export function Human({ passage, history, open, save }: Props) {
               <div>
                 <dt>Errors remaining</dt>
                 <dd>{state.uncorrectedErrors}</dd>
+              </div>
+              <div>
+                <dt>Bursts / pauses</dt>
+                <dd>{state.burstCount}B · {state.shortPauseCount}S / {state.longPauseCount}L</dd>
               </div>
               <div>
                 <dt>Avg correction delay</dt>
@@ -534,6 +539,12 @@ export function Human({ passage, history, open, save }: Props) {
               <div>
                 <dt>Gross typing time</dt>
                 <dd>{(state.grossTypingMs / 1000).toFixed(2)}s</dd>
+              </div>
+              <div>
+                <dt>Active / recovery</dt>
+                <dd>
+                  {(state.activeTypingMs / 1000).toFixed(2)}s / {(state.recoveryDurationMs / 1000).toFixed(2)}s
+                </dd>
               </div>
               <div>
                 <dt>Correction overhead</dt>
@@ -567,6 +578,11 @@ export function Human({ passage, history, open, save }: Props) {
                 <dd>{state.verified ? state.verifiedChars : '—'}</dd>
               </div>
             </dl>
+            {state.verificationSaturated && state.recommendedMaxWpm != null && (
+              <p className="hint text-amber-300 mt-2" role="status">
+                Requested {state.targetWpm} WPM exceeds safe verified target speed (~{metric(state.recommendedMaxWpm)} WPM). Dispatch automatically paced to preserve exact AX verification.
+              </p>
+            )}
             {state.timeline.length > 0 && (
               <div className="mt-3">
                 <p className="hint mb-2">Session timeline ({state.timeline.length} recent events)</p>

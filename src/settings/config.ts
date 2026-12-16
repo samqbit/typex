@@ -8,3 +8,4 @@ export const passages = {
 
 export type Passage = keyof typeof passages
 export const defaults = { speed: MIN_WPM, engine: 'Adaptive', passage: 'Short' } as const
+export const featureFlags = { cgeventEngineEnabled: false } as const

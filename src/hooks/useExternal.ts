@@ -24,10 +24,12 @@ export function useExternal(
   speed: number,
   save: (result: Result) => void,
   durationMs?: number,
+  useCgEventTransport = false,
 ) {
+  const transport = useCgEventTransport ? 'cgevent' : 'accessibility'
   const adapterRef = useRef<ExternalAdapter | null>(null)
   if (!adapterRef.current) {
-    adapterRef.current = new MacAdapter(desktopBridge())
+    adapterRef.current = new MacAdapter(desktopBridge(), transport)
   }
   const controllerRef = useRef<TypingController | null>(null)
 
@@ -73,6 +75,20 @@ export function useExternal(
       setError(cause instanceof Error ? cause.message : errors.transport)
     }
   }, [])
+
+  useEffect(() => {
+    const adapter = adapterRef.current
+    if (!adapter || !adapter.setTransport || adapter.getTransport?.() === transport) return
+    if (phase !== 'idle') return
+    void (async () => {
+      if (connected) {
+        await adapter.disconnect().catch(() => {})
+        setConnected(null)
+      }
+      adapter.setTransport?.(transport)
+      await refresh()
+    })()
+  }, [connected, phase, refresh, transport])
 
   useEffect(() => {
     void refresh()
@@ -222,7 +238,12 @@ export function useExternal(
               },
               handleUpdate,
               adapter.getClock?.(),
-              durationMs,
+              {
+                durationMs,
+                sequential: useCgEventTransport,
+                adaptToLatency: useCgEventTransport,
+                getExtraVerifiedChars: () => adapter.getTelemetry?.()?.recoveryCharsVerified ?? 0,
+              },
             )
           } catch (cause) {
             adapter.cancel()
@@ -287,6 +308,7 @@ export function useExternal(
   )
 
   return {
+    transport,
     availability,
     connected,
     phase,

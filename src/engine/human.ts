@@ -9,8 +9,11 @@ import {
 import {
   ConsistencyEngine,
   calculateCoefficientOfVariation,
+  summarizeTimingDistribution,
   type ConsistencyLevel,
+  type TimingDistributionSummary,
 } from './consistency.ts'
+import { calculateNetWpm, calculateRawWpm } from './metrics.ts'
 
 export const MIN_HUMAN_WPM = 20
 export const MAX_HUMAN_WPM = 150
@@ -31,26 +34,48 @@ export interface HumanConfig {
   targetWpm: number
   consistency: ConsistencyLevel
   accuracy: AccuracyConfig
+  minIntervalFloorMs?: number
 }
 
 export interface HumanDriver {
   insertText(text: string, signal: AbortSignal): Promise<string>
   deleteBack(countScalars: number, expectedSuffix: string, signal: AbortSignal): Promise<number>
   verifyFinal(expectedTail: string, signal: AbortSignal): Promise<string>
+  getTelemetry?():
+    | {
+        accidentalMismatches?: number
+        correctionsAttempted?: number
+        correctionsVerified?: number
+        recoveryCharsVerified?: number
+        totalRecoveryDurationMs?: number
+        recommendedMaxWpm?: number | null
+        saturated?: boolean
+      }
+    | undefined
 }
 
 export interface HumanMeasurement {
   status: HumanStatus
   targetWpm: number
+  /** Actual verified entered character rate (including corrected mistakes, retypes, and confirmed native recovery entries) over active elapsed time. */
+  rawWpm: number | null
+  /** Documented error-penalized net speed: max(0, (finalCorrect / 5 - uncorrectedFinalErrors)) / active elapsed minutes. */
+  netWpm: number | null
   /** Gross forward typing speed excluding correction delays, backspaces, and retyping. */
   grossWpm: number | null
-  /** Net verified speed: final correct output divided by total active elapsed time. */
+  /** Alias of netWpm kept for backwards compatibility. */
   actualWpm: number | null
   grossTypingMs: number
+  activeTypingMs: number
+  recoveryDurationMs: number
   correctionOverheadMs: number
   correctionOverheadPct: number | null
+  recommendedMaxWpm: number | null
+  verificationSaturated: boolean
   timingCV: number | null
+  timingDistribution: TimingDistributionSummary
   rawAccuracy: number | null
+  firstAttemptAccuracy: number | null
   finalAccuracy: number | null
   rawCorrect: number
   rawDenominator: number
@@ -58,12 +83,18 @@ export interface HumanMeasurement {
   finalDenominator: number
   expectedChars: number
   attemptedChars: number
+  verifiedEnteredChars: number
   verifiedChars: number
   errorsIntroduced: number
+  intentionalMistakes: number
+  accidentalMismatches: number
   errorsCorrected: number
   uncorrectedErrors: number
   correctionDelayMs: number | null
   pauseDurationMs: number
+  burstCount: number
+  shortPauseCount: number
+  longPauseCount: number
   meanInsertLatencyMs: number | null
   maxInsertLatencyMs: number | null
   deliveredChars: number
@@ -117,8 +148,18 @@ export function startHumanTyping(
   const rng = options.rng ?? Math.random
   const now = options.now ?? (() => performance.now())
   const sleep = options.sleep ?? defaultSleep
-  const consistency = new ConsistencyEngine(config.targetWpm, config.consistency, rng)
-  const correctionConsistency = new ConsistencyEngine(config.targetWpm, config.consistency, rng)
+  const consistency = new ConsistencyEngine(
+    config.targetWpm,
+    config.consistency,
+    rng,
+    config.minIntervalFloorMs ?? 20,
+  )
+  const correctionConsistency = new ConsistencyEngine(
+    config.targetWpm,
+    config.consistency,
+    rng,
+    config.minIntervalFloorMs ?? 20,
+  )
 
   const abort = new AbortController()
   const origin = now()
@@ -137,6 +178,10 @@ export function startHumanTyping(
   let errorsIntroduced = 0
   let errorsCorrected = 0
   let pauseDurationMs = 0
+  let burstCount = 0
+  let shortPauseCount = 0
+  let longPauseCount = 0
+  let verifiedEnteredChars = 0
   let grossCharsTyped = 0
   let grossTypingMs = 0
   let grossScheduleTargetMs = 0
@@ -175,8 +220,17 @@ export function startHumanTyping(
       ? calculateTextAccuracy(target, verifiedTail)
       : { correct: 0, total: 0, accuracy: null }
 
-    const actualWpm =
-      verified && elapsedMs > 0 ? (finalComputed.correct / 5 / (elapsedMs / 60_000)) : null
+    const telemetry = driver.getTelemetry?.()
+    const totalVerifiedEnteredChars = verifiedEnteredChars + (telemetry?.recoveryCharsVerified ?? 0)
+    const uncorrectedFinalErrors = verified ? Math.max(0, finalComputed.total - finalComputed.correct) : 0
+    const netWpm = verified
+      ? calculateNetWpm(finalComputed.correct, elapsedMs, uncorrectedFinalErrors)
+      : null
+    const rawWpm = calculateRawWpm(totalVerifiedEnteredChars, elapsedMs)
+
+    const nativeRecoveryMs = telemetry?.totalRecoveryDurationMs ?? 0
+    const recoveryDurationMs = correctionOverheadMs + nativeRecoveryMs
+    const activeTypingMs = Math.max(0, elapsedMs - recoveryDurationMs)
 
     const grossWpm =
       grossCharsTyped > 0 && grossTypingMs > 0
@@ -197,17 +251,40 @@ export function startHumanTyping(
       if (maxInsertLatencyMs === null || ms > maxInsertLatencyMs) maxInsertLatencyMs = ms
     }
     const meanInsertLatencyMs = insertLatenciesMs.length ? sumInsertIo / insertLatenciesMs.length : null
+    const timingDistribution = summarizeTimingDistribution(interKeyDelaysMs, {
+      burstCount,
+      shortPauseCount,
+      longPauseCount,
+    })
+    const accidentalMismatches = telemetry?.accidentalMismatches ?? 0
+    const targetIntervalMs = 12_000 / config.targetWpm
+    const verificationSaturated =
+      telemetry?.saturated === true ||
+      (meanInsertLatencyMs !== null && meanInsertLatencyMs > targetIntervalMs * 0.9)
+    const recommendedMaxWpm =
+      telemetry?.recommendedMaxWpm ??
+      (meanInsertLatencyMs !== null && meanInsertLatencyMs > 0
+        ? Math.min(150, 12_000 / Math.max(20, meanInsertLatencyMs * 1.15))
+        : null)
 
     return {
       status,
       targetWpm: config.targetWpm,
+      rawWpm,
+      netWpm,
       grossWpm,
-      actualWpm,
+      actualWpm: netWpm,
       grossTypingMs,
+      activeTypingMs,
+      recoveryDurationMs,
       correctionOverheadMs,
       correctionOverheadPct,
-      timingCV: calculateCoefficientOfVariation(interKeyDelaysMs),
+      recommendedMaxWpm,
+      verificationSaturated,
+      timingCV: timingDistribution.timingCV ?? calculateCoefficientOfVariation(interKeyDelaysMs),
+      timingDistribution,
       rawAccuracy: rawComputed.accuracy,
+      firstAttemptAccuracy: rawComputed.accuracy,
       finalAccuracy: finalComputed.accuracy,
       rawCorrect: rawComputed.correct,
       rawDenominator: rawComputed.total,
@@ -215,12 +292,18 @@ export function startHumanTyping(
       finalDenominator: finalComputed.total,
       expectedChars: scalars.length,
       attemptedChars,
+      verifiedEnteredChars: totalVerifiedEnteredChars,
       verifiedChars: verified ? Array.from(verifiedTail).length : 0,
       errorsIntroduced,
+      intentionalMistakes: errorsIntroduced,
+      accidentalMismatches,
       errorsCorrected,
       uncorrectedErrors: Math.max(0, errorsIntroduced - errorsCorrected),
       correctionDelayMs,
       pauseDurationMs,
+      burstCount,
+      shortPauseCount,
+      longPauseCount,
       meanInsertLatencyMs,
       maxInsertLatencyMs,
       deliveredChars: Array.from(currentTail).length,
@@ -272,9 +355,12 @@ export function startHumanTyping(
     if (phaseKind === 'gross') {
       if (sample.pauseMs > 0) {
         pauseDurationMs += sample.pauseMs
+        if (sample.pauseKind === 'long') longPauseCount++
+        else if (sample.pauseKind === 'short') shortPauseCount++
         pushEvent('pause', `Paused ${Math.round(sample.pauseMs)} ms`)
       }
       if (sample.inBurst && !lastBurstLogged) {
+        burstCount++
         pushEvent('burst', 'Typing burst')
       }
       lastBurstLogged = sample.inBurst
@@ -282,16 +368,22 @@ export function startHumanTyping(
 
     let waitMs: number
     if (phaseKind === 'gross') {
-      // Compensate AX I/O and timer wakeup latency against cumulative forward cadence
-      // while clamping overrun carry so external OS stalls cannot trigger unnatural bursts.
-      const maxDeficitCarryMs = Math.max(sample.delayMs * 2, 160)
+      // Only compensate I/O latency when verification latency stays below the requested cadence;
+      // enforce a non-zero cooldown floor when real I/O latency is present to prevent catch-up bursts.
+      const minSafeWaitMs = lastInsertIoMs > 0
+        ? Math.max(config.minIntervalFloorMs ?? 20, lastInsertIoMs * 0.35)
+        : 1
+      const maxDeficitCarryMs = lastInsertIoMs > 0
+        ? Math.min(sample.delayMs, 40)
+        : Math.max(sample.delayMs * 2, 160)
       if (grossTypingMs - grossScheduleTargetMs > maxDeficitCarryMs) {
         grossScheduleTargetMs = grossTypingMs - maxDeficitCarryMs
       }
       grossScheduleTargetMs += sample.delayMs
-      waitMs = Math.max(1, grossScheduleTargetMs - grossTypingMs)
+      waitMs = Math.max(minSafeWaitMs, grossScheduleTargetMs - grossTypingMs)
     } else {
-      waitMs = Math.max(1, sample.delayMs - lastInsertIoMs)
+      const minSafeWaitMs = lastInsertIoMs > 0 ? Math.max(20, lastInsertIoMs * 0.35) : 1
+      waitMs = Math.max(minSafeWaitMs, sample.delayMs - lastInsertIoMs)
     }
 
     const stepStartActive = activeElapsed()
@@ -310,6 +402,7 @@ export function startHumanTyping(
     if (confirmed !== ch) {
       throw new Error(`Inserted text mismatch: expected ${JSON.stringify(ch)}, got ${JSON.stringify(confirmed)}.`)
     }
+    verifiedEnteredChars += Array.from(confirmed).length
     currentTail += confirmed
 
     const stepDurationMs = Math.max(0, stepEndActive - stepStartActive)

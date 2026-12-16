@@ -14,10 +14,11 @@ bundle() {
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundleName</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSScreenCaptureUsageDescription</key><string>TypeX observes your selected screen region locally to recognize new text via on-device Vision OCR.</string>
 </dict></plist>
 PLIST
   swiftc -swift-version 5 -module-cache-path "$PWD/build/ModuleCache" -target "$(uname -m)-apple-macosx13.0" "$@" -o "$contents/MacOS/$name"
@@ -29,4 +30,4 @@ PLIST
   codesign --force --sign "${TYPEX_SIGN_IDENTITY:--}" "$contents/../"
 }
 bundle "TypeX Test Pad" local.typex.testpad macos/TestPad.swift
-bundle TypeX local.typex.desktop macos/main.swift macos/Accessibility.swift macos/Panel.swift
+bundle TypeX local.typex.desktop macos/main.swift macos/Accessibility.swift macos/Panel.swift macos/LiveCaptureOCR.swift macos/CGEventKeyboard.swift

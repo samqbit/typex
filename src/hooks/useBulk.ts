@@ -25,10 +25,12 @@ export function useBulk(
   strategy: BulkStrategy,
   save: (result: Result) => void,
   chunkSize = DEFAULT_CHUNK_SIZE,
+  useCgEventTransport = false,
 ) {
+  const transport = useCgEventTransport ? 'cgevent' : 'accessibility'
   const adapterRef = useRef<BulkHostAdapter | null>(null)
   if (!adapterRef.current) {
-    adapterRef.current = new MacBulkAdapter(desktopBridge())
+    adapterRef.current = new MacBulkAdapter(desktopBridge(), transport)
   }
   const controllerRef = useRef<BulkController | null>(null)
 
@@ -73,6 +75,20 @@ export function useBulk(
       setError(cause instanceof Error ? cause.message : errors.transport)
     }
   }, [])
+
+  useEffect(() => {
+    const adapter = adapterRef.current
+    if (!adapter || !adapter.setTransport || adapter.getTransport?.() === transport) return
+    if (phase !== 'idle') return
+    void (async () => {
+      if (connected) {
+        await adapter.disconnect().catch(() => {})
+        setConnected(null)
+      }
+      adapter.setTransport?.(transport)
+      await refresh(false)
+    })()
+  }, [connected, phase, refresh, transport])
 
   useEffect(() => {
     void refresh(false)
@@ -300,6 +316,7 @@ export function useBulk(
   )
 
   return {
+    transport,
     availability,
     connected,
     phase,

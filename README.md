@@ -1,12 +1,12 @@
 # TypeX
 
-TypeX is an open-source macOS desktop and React/TypeScript workbench for verified typing throughput benchmarking and authorized macOS Accessibility automation across four isolated execution modes: **Native Benchmark**, **External Paced**, **External Bulk**, and **Human Mode**.
+TypeX is an open-source macOS desktop and React/TypeScript workbench for verified typing throughput benchmarking and authorized macOS automation across five execution modes: **Native Benchmark**, **External Paced**, **External Bulk**, **Human Mode**, and **Live OCR**, backed by a shared keyboard transport (`SharedKeyboardTransport`) supporting macOS Accessibility insertion and feature-flagged **CGEvent** hardware keystrokes (including **Contest Arena**, Google Chrome, and Opera GX).
 
 ## Download & Packages
 
 Prebuilt packages and checksums are published on [GitHub Releases](https://github.com/samqbit/typex/releases):
 
-- **macOS Desktop DMG (`arm64`)**: `TypeX-0.1.0-macos-arm64.dmg` (contains `TypeX.app` and `TypeX Test Pad.app`)
+- **macOS Desktop DMG (`arm64`)**: `TypeX-0.1.0-macos-arm64.dmg` (contains `TypeX.app` and `TypeX Test Pad.app`; build `v0.2.0` locally via `npm run package:macos`)
 - **macOS Archive (`arm64`)**: `TypeX-0.1.0-macos-arm64.zip`
 - **Web Static Bundle**: `typex-0.1.0-web.tar.gz`
 - **npm Package (`@samqbit/typex`)**: available as `.tgz` release asset and via GitHub Packages (`https://npm.pkg.github.com`)
@@ -43,8 +43,10 @@ Pause freezes the active clock after any outstanding write finishes. Resume pres
 | [App.tsx](src/App.tsx) | Holds navigation, preferences and completed results in React state. Reloading clears them. |
 | [components](src/components/) and [pages](src/pages/) | Shared controls and illustrations, dashboard, performance and settings screens. |
 | [modes/benchmark](src/modes/benchmark/) | Native test UI and the text field adapter. |
-| [modes/external](src/modes/external/) | Separate external UI, authorization contract and empty provider list. |
-| [engine](src/engine/) | Pure scheduler, session accounting, metric functions, adapter contract and controller. No React or DOM elements. |
+| [modes/external](src/modes/external/) | Separate external UI, authorization contract and macOS Accessibility adapter. |
+| [modes/ocr](src/modes/ocr/) | Live OCR mode adapter and UI (ScreenCaptureKit + Apple Vision + rolling novelty deduplication). |
+| [modes/shared](src/modes/shared/) | Unified `SharedKeyboardTransport` implementing `KeyboardInputEngine` across External Paced, External Bulk, Human Mode, and Live OCR. |
+| [engine](src/engine/) | Pure scheduler, `KeyboardInputEngine` contract, speed governor (`governor.ts`), session accounting, Raw/Net WPM metrics, adaptive timing (`consistency.ts`), OCR pipeline, and controllers. No React or DOM elements. |
 | [hooks](src/hooks/) | Connects the controller to React and cancels a run on unmount. |
 | [analytics](src/analytics/) | Mode-specific aggregation and a chart loaded on demand for completed runs. |
 | [settings](src/settings/), [types](src/types/) and [utils](src/utils/) | Passages, defaults, application types and formatting. |
@@ -70,13 +72,21 @@ The native adapter inserts text into a visible read-only textarea and reads the 
 - A missing denominator produces an unavailable metric. The UI displays a dash for unavailable values.
 - Performance includes only completed runs for the selected mode. Average WPM uses combined correct characters and elapsed time. Accuracy uses combined counts. Peak WPM is the fastest completed run by measured WPM.
 
-### External integration and macOS host
+### External integration, Live OCR, and Shared CGEvent Transport
 
-External Paced, External Bulk, and Human Mode run through the native macOS `WKWebView` host (`macos/build.sh` → `build/TypeX.app`) using macOS Accessibility APIs with readback verification (`kAXSelectedTextAttribute` on native editors `TypeX Test Pad` / `TextEdit`, and commit-verified `kAXValueAttribute` on browser editors `Google Chrome`, `Opera GX`, and `Safari`). Each session requires explicit target and text authorization, foreground focus with the caret at the end of the editor, and `RunPanel` `Begin` / `Pause` / `Resume` / `Stop` controls that keep the destination app in the foreground. There is no global `CGEvent` injection, clipboard workaround, or permission bypass.
+External Paced, External Bulk, Human Mode, and Live OCR run through the native macOS `WKWebView` host (`macos/build.sh` → `build/TypeX.app`) via `SharedKeyboardTransport`. By default (`featureFlags.cgeventEngineEnabled = false`), delivery uses macOS Accessibility APIs with readback verification (`kAXSelectedTextAttribute` on native editors `TypeX Test Pad` / `TextEdit`, and commit-verified `kAXValueAttribute` on `Google Chrome`, `Opera GX`, and `Safari`). Each session requires explicit target and text authorization, foreground focus with the caret at the end of the editor, and `RunPanel` `Begin` / `Pause` / `Resume` / `Stop` controls that keep the destination app in the foreground. There is no clipboard workaround or permission bypass.
+
+Live OCR (`macos/LiveCaptureOCR.swift`) observes a user-selected screen/window/region in memory with ScreenCaptureKit and Apple Vision (`VNRecognizeTextRequest`), reconstructs reading order (`src/engine/ocr/readingOrder.ts`), deduplicates against a rolling source transcript (`src/engine/ocr/novelty.ts`), and dispatches only newly discovered segments through External Paced or Human Mode via an explicit state ledger (`src/engine/ocr/ledger.ts`).
+
+Enabling **Use Shared CGEvent Keyboard Transport (Experimental)** in **Settings** (`Experimental features`) switches External Paced, External Bulk, Human Mode, and Live OCR onto the shared `CGEvent` hardware-keycode driver (`macos/CGEventKeyboard.swift`):
+- Dispatches individual US ANSI `CGKeyCode` key-down/key-up events (`CGEventSource(.hidSystemState)`) without falling back to Accessibility text insertion, including `kVK_Delete` Backspace corrections on browser editors (`Google Chrome`, `Opera GX`).
+- Enforces frontmost app/window/editable-control identity (`AXTextArea` / `AXTextField`), US layout & character validation, Shift modifier release cleanup on errors/cancellation, lightweight pinned AX polling, quiet stale-readback grace settling, and desynchronization recovery with monotonic per-character telemetry (`verifyLatencyP50Ms` / `P95` / `P99`, `recoveryCharsVerified`).
+- Separates **Raw WPM** (verified forward entries including corrected mistakes & native recovery retypes), **Net WPM** (final alignment credit minus 1 word per uncorrected error), **Gross WPM**, first-attempt vs. final accuracy, and `uniform | high | medium | low` consistency profiles.
+- **Contest Arena & Browser Compatibility:** Controlled live smoke testing validated CGEvent delivery against Tensor Typing **Contest Arena** in Google Chrome (`20/20` characters at `30 WPM`, zero mistypes, zero anti-paste warnings; see [PHASE_1_2_4_SMOKE_TEST_REPORT.md](experiments/cgevent/PHASE_1_2_4_SMOKE_TEST_REPORT.md)), and sustained synchronized benchmarks passed `21/21` runs from `20` to `150 WPM` across `TypeX Test Pad`, `Google Chrome`, and `Opera GX` with `0` mismatches. Always honor host/site rules and explicit user authorization; `cgeventEngineEnabled` stays `false` by default until release qualification.
 
 By default, `macos/build.sh` ad-hoc signs both bundles (`codesign --force --sign -`), which sets a per-build `cdhash` designated requirement. Rebuilding `TypeX.app` without a stable certificate (`TYPEX_SIGN_IDENTITY`) changes its `CDHash` and can invalidate existing macOS Accessibility trust; if Accessibility remains denied after clicking **Refresh**, remove and re-add `TypeX` in **System Settings → Privacy & Security → Accessibility**, then quit and reopen `TypeX.app`.
 
-The speed preference is shared. Analytics stay separate by mode (`native`, `external`, `bulk`, `human`). There is no cloud backend.
+Analytics stay strictly separated by mode (`native`, `external`, `bulk`, `human`, `ocr`). There is no cloud backend.
 
 ## License & Contributing
 

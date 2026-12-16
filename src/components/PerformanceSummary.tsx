@@ -15,17 +15,12 @@ export function PerformanceSummary({ history, mode, setMode, open }: Props) {
   const cards =
     mode === 'human'
       ? [
-          { label: 'Avg. net WPM', value: metric(data.wpm), Icon: Gauge },
+          { label: 'Avg. raw WPM', value: metric(data.rawWpm), Icon: Gauge },
+          { label: 'Avg. net WPM', value: metric(data.netWpm ?? data.wpm), Icon: Gauge },
           { label: 'Avg. gross WPM', value: metric(data.grossWpm), Icon: Gauge },
           { label: 'Peak net WPM', value: metric(data.best), Icon: Trophy },
           {
-            label: 'Correction overhead',
-            value: data.sessions.length ? (data.correctionOverheadMs / 1000).toFixed(2) : '—',
-            Icon: Layers,
-            unit: data.sessions.length ? 's' : '',
-          },
-          {
-            label: 'Raw accuracy',
+            label: 'First-attempt acc.',
             value: metric(data.rawAccuracy),
             Icon: Crosshair,
             unit: data.rawAccuracy == null ? '' : '%',
@@ -36,9 +31,20 @@ export function PerformanceSummary({ history, mode, setMode, open }: Props) {
             Icon: Crosshair,
             unit: data.accuracy == null ? '' : '%',
           },
-          { label: 'Errors introduced', value: data.errorsIntroduced, Icon: Layers },
+          {
+            label: 'Intentional / Accid.',
+            value: `${data.errorsIntroduced} / ${data.accidentalMismatches}`,
+            Icon: Layers,
+          },
           { label: 'Errors corrected', value: data.errorsCorrected, Icon: Layers },
           { label: 'Errors remaining', value: data.uncorrectedErrors, Icon: Layers },
+          { label: 'Bursts / pauses', value: `${data.burstCount}B · ${data.shortPauseCount}S/${data.longPauseCount}L`, Icon: Layers },
+          {
+            label: 'Correction overhead',
+            value: data.sessions.length ? (data.correctionOverheadMs / 1000).toFixed(2) : '—',
+            Icon: Layers,
+            unit: data.sessions.length ? 's' : '',
+          },
           { label: 'Sessions', value: data.sessions.length, Icon: Layers },
         ]
       : [
@@ -64,7 +70,9 @@ export function PerformanceSummary({ history, mode, setMode, open }: Props) {
                 ? 'Bulk insertion performance'
                 : mode === 'human'
                   ? 'Human Mode performance'
-                  : 'External performance'}
+                  : mode === 'ocr'
+                    ? 'Live OCR performance'
+                    : 'External performance'}
         </h2>
         {setMode && (
           <div className="tabs flex">
@@ -79,6 +87,9 @@ export function PerformanceSummary({ history, mode, setMode, open }: Props) {
             </button>
             <button aria-pressed={mode === 'human'} onClick={() => setMode('human')}>
               Human
+            </button>
+            <button aria-pressed={mode === 'ocr'} onClick={() => setMode('ocr')}>
+              Live OCR
             </button>
           </div>
         )}

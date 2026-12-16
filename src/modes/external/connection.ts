@@ -1,4 +1,6 @@
 import type { Clock } from '../../engine/controller.ts'
+import type { NativeCgDispatchTelemetry } from '../../engine/cgevent.ts'
+import type { TransportKind } from './macos/bridge.ts'
 
 export interface TargetApp {
   id: string
@@ -61,6 +63,9 @@ export interface ExternalAdapter {
   deliverText(text: string, signal: AbortSignal): Promise<DeliveryReceipt>
   getDeliveryStatus(): DeliveryStatus
   getClock?(): Clock | undefined
+  setTransport?(transport: TransportKind): void
+  getTransport?(): TransportKind
+  getTelemetry?(): NativeCgDispatchTelemetry | undefined
   disconnect(): Promise<void>
   dispose(): Promise<void>
 }

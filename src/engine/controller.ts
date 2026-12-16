@@ -20,14 +20,29 @@ const browserClock: Clock = {
   },
 }
 
+export interface TypingOptions {
+  durationMs?: number
+  sequential?: boolean
+  adaptToLatency?: boolean
+  getExtraVerifiedChars?: () => number
+}
+
 export function startTyping(
   target: string,
   wpm: number,
   adapter: InputAdapter,
   onUpdate: (state: Measurement) => void,
   clock: Clock = browserClock,
-  durationMs?: number,
+  durationOrOptions?: number | TypingOptions,
 ): TypingController {
+  const opts: TypingOptions =
+    typeof durationOrOptions === 'number'
+      ? { durationMs: durationOrOptions }
+      : (durationOrOptions ?? {})
+  const durationMs = opts.durationMs
+  const sequential = opts.sequential === true
+  const adaptToLatency = opts.adaptToLatency === true
+
   const session = createSession(target, wpm, durationMs)
   const { scheduler } = session
   const abort = new AbortController()
@@ -36,8 +51,19 @@ export function startTyping(
   let pauseRequested = false
   let writing = false
   let generation = 0
+  let scheduleShiftMs = 0
+  let smoothedVerifyMs = 0
+  let saturated = false
   let cancel: (() => void) | undefined
   const elapsed = () => (pausedAt ?? clock.now()) - origin
+  const measureExtra = () => ({
+    extraVerifiedChars: opts.getExtraVerifiedChars?.() ?? 0,
+    effectiveTargetWpm:
+      adaptToLatency && smoothedVerifyMs > scheduler.intervalMs
+        ? 12_000 / Math.max(scheduler.intervalMs, smoothedVerifyMs * 1.15)
+        : wpm,
+    verificationSaturated: saturated,
+  })
 
   function invalidate() {
     generation++
@@ -47,7 +73,7 @@ export function startTyping(
 
   function finish(status: 'completed' | 'failed' | 'stopped', error?: string) {
     if (abort.signal.aborted) return
-    const result = session.measure(elapsed(), status, error)
+    const result = session.measure(elapsed(), status, error, measureExtra())
     invalidate()
     abort.abort()
     onUpdate(result)
@@ -70,7 +96,7 @@ export function startTyping(
     if (deadlineReached()) return
     invalidate()
     pausedAt = clock.now()
-    onUpdate(session.measure(elapsed(), 'paused'))
+    onUpdate(session.measure(elapsed(), 'paused', undefined, measureExtra()))
   }
 
   function resume() {
@@ -99,7 +125,9 @@ export function startTyping(
   async function tick() {
     if (abort.signal.aborted || pausedAt !== null || writing || deadlineReached()) return
     const now = elapsed()
-    const { count } = scheduler.next(now, session.sent)
+    const scheduleNow = adaptToLatency ? Math.max(0, now - scheduleShiftMs) : now
+    const rawNext = scheduler.next(scheduleNow, session.sent)
+    const count = sequential ? Math.min(1, rawNext.count) : rawNext.count
     if (count > 0) {
       const request = session.dispatch(count, now)
       writing = true
@@ -110,7 +138,14 @@ export function startTyping(
         const actual = typeof result === 'string' ? result : await result
         if (abort.signal.aborted) return
         if (typeof result !== 'string') invalidate()
-        session.confirm(request, actual, clock.now() - before)
+        const writeMs = clock.now() - before
+        session.confirm(request, actual, writeMs)
+        smoothedVerifyMs = smoothedVerifyMs === 0 ? writeMs : smoothedVerifyMs * 0.7 + writeMs * 0.3
+        if (adaptToLatency && durationMs === undefined && writeMs > scheduler.intervalMs) {
+          saturated = true
+          // Shift cadence clock without changing active elapsed clock so slow verification never causes catch-up bursts.
+          scheduleShiftMs += writeMs - scheduler.intervalMs
+        }
       } catch (error) {
         return finish('failed', error instanceof Error ? error.message : 'Delivery failed.')
       } finally {
@@ -124,16 +159,19 @@ export function startTyping(
     }
     if (deadlineReached()) return
     const token = ++generation
-    onUpdate(session.measure(elapsed(), 'running'))
+    onUpdate(session.measure(elapsed(), 'running', undefined, measureExtra()))
     if (token !== generation) return
-    const { delayMs } = scheduler.next(elapsed(), session.sent)
+    const nextElapsed = elapsed()
+    const nextScheduleNow = adaptToLatency ? Math.max(0, nextElapsed - scheduleShiftMs) : nextElapsed
+    const { delayMs } = scheduler.next(nextScheduleNow, session.sent)
+    const minCooldownMs = adaptToLatency && smoothedVerifyMs > scheduler.intervalMs ? Math.max(delayMs, smoothedVerifyMs * 0.15) : delayMs
     cancel = clock.schedule(
       () => {
         if (token !== generation) return
         generation++
         return tick()
       },
-      Math.min(100, delayMs),
+      Math.min(100, minCooldownMs),
     )
   }
 

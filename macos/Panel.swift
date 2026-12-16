@@ -41,7 +41,7 @@ final class RunPanel: NSPanel {
 
     func display(_ name: String, _ state: String) {
         label.stringValue = "TypeX · " + name + "\n" + state
-        toggle.title = state == "Active" ? "Pause" : state == "Paused" ? "Resume" : "Begin"
+        toggle.title = state.hasPrefix("Active") ? "Pause" : state.hasPrefix("Paused") ? "Resume" : "Begin"
         if !isVisible, let frame = NSScreen.main?.visibleFrame {
             setFrameTopLeftPoint(NSPoint(x: frame.midX - 235,y: frame.maxY - 12))
             orderFrontRegardless()

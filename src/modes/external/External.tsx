@@ -24,6 +24,7 @@ interface Props extends Preferences {
   save(result: Result): void
   history: Result[]
   open(): void
+  useCgEventTransport?: boolean
 }
 
 const lengths = ['Full text', '15s', '30s', '60s', '120s', 'Custom'] as const
@@ -82,7 +83,7 @@ function ExternalDiagnostics({ state, confirmed }: { state: Measurement; confirm
   )
 }
 
-export function External({ history, open, save, passage, speed, setSpeed }: Props) {
+export function External({ history, open, save, passage, speed, setSpeed, useCgEventTransport = false }: Props) {
   const [length, setLength] = useState<Length>('Full text')
   const [seconds, setSeconds] = useState('45')
   const [source, setSource] = useState<Passage | 'Custom text'>(passage)
@@ -98,6 +99,7 @@ export function External({ history, open, save, passage, speed, setSpeed }: Prop
   const durationMs = timed && validDuration ? duration * 1000 : undefined
 
   const {
+    transport,
     availability,
     connected,
     phase,
@@ -113,7 +115,7 @@ export function External({ history, open, save, passage, speed, setSpeed }: Prop
     arm,
     stop,
     reset,
-  } = useExternal(target, speed, save, durationMs)
+  } = useExternal(target, speed, save, durationMs, useCgEventTransport)
 
   const active = phase !== 'idle'
   const total = state?.total ?? (timed && validDuration ? timedSlots(speed, duration * 1000) : chars.length)
@@ -125,8 +127,8 @@ export function External({ history, open, save, passage, speed, setSpeed }: Prop
 
   const stats = [
     ['Target WPM', metric(state?.targetWpm ?? speed)],
-    ['Scheduled WPM', metric(state?.scheduledWpm ?? null)],
-    ['Actual WPM', metric(state?.wpm ?? null)],
+    ['Raw WPM', metric(state?.rawWpm ?? state?.wpm ?? null)],
+    ['Net WPM', metric(state?.netWpm ?? state?.wpm ?? null)],
     ['Accuracy', state?.accuracy == null ? '—' : metric(state.accuracy) + '%'],
     ['Active time', (elapsed / 1000).toFixed(active ? 2 : 3) + 's'],
   ]
@@ -136,8 +138,11 @@ export function External({ history, open, save, passage, speed, setSpeed }: Prop
 
   return (
     <div className="external">
-      <div className="page-head">
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1>External Automation</h1>
+        <span className="hint">
+          Transport: {transport === 'cgevent' ? 'CGEvent Keyboard' : 'Accessibility Insertion'}
+        </span>
       </div>
 
       <section className="panel detail">

@@ -1,6 +1,6 @@
 {
   "name": "@samqbit/typex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeX — Desktop typing throughput benchmark, External Paced, External Bulk, and calibrated Human Mode for macOS",
   "license": "MIT",
   "author": "samqbit",

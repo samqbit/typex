@@ -31,7 +31,7 @@ export function Dashboard({ mode, setMode, navigate, history, ...speed }: Props)
           <ModeArt native />
           <div className="eyebrow">Mode 01</div>
           <h2>Native Benchmark</h2>
-          <p>Measure speed and accuracy with an automated typing test.</p>
+          <p>Measure scheduler timing and accuracy with an in-app DOM benchmark test.</p>
           <button className="primary" onClick={() => navigate('benchmark', true)}>
             <Play size={15} fill="currentColor" />
             Start benchmark
@@ -41,7 +41,7 @@ export function Dashboard({ mode, setMode, navigate, history, ...speed }: Props)
           <ModeArt native={false} />
           <div className="eyebrow">Mode 02</div>
           <h2>External Paced</h2>
-          <p>Send paced characters to connected apps through Accessibility.</p>
+          <p>Send paced verified input to connected apps via the shared input transport.</p>
           <button className="secondary" onClick={() => navigate('external')}>
             Open external <ArrowRight size={16} />
           </button>
@@ -50,7 +50,7 @@ export function Dashboard({ mode, setMode, navigate, history, ...speed }: Props)
           <ModeArt native={false} />
           <div className="eyebrow">Mode 03</div>
           <h2>External Bulk</h2>
-          <p>Deliver bulk Accessibility text insertions with exact verification.</p>
+          <p>Deliver verified bulk text insertions with full-document integrity checks.</p>
           <button className="secondary" onClick={() => navigate('bulk')}>
             Open bulk <ArrowRight size={16} />
           </button>
@@ -59,9 +59,18 @@ export function Dashboard({ mode, setMode, navigate, history, ...speed }: Props)
           <ModeArt native={false} />
           <div className="eyebrow">Mode 04</div>
           <h2>Human Mode</h2>
-          <p>Simulate human-paced typing (20–150 WPM) with bursts, pauses, and corrections.</p>
+          <p>Simulate human-paced typing (20–150 WPM) with bursts, pauses, and verified corrections.</p>
           <button className="secondary" onClick={() => navigate('human')}>
             Open human <ArrowRight size={16} />
+          </button>
+        </section>
+        <section className="mode-card ocr panel md:col-span-2">
+          <ModeArt native={false} />
+          <div className="eyebrow">Mode 05</div>
+          <h2>Live OCR</h2>
+          <p>Observe a screen region with ScreenCaptureKit &amp; Vision, deduplicate with rolling transcript alignment, and enter only novel text through the shared keyboard transport.</p>
+          <button className="secondary" onClick={() => navigate('ocr')}>
+            Open live OCR <ArrowRight size={16} />
           </button>
         </section>
       </div>

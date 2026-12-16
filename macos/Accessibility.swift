@@ -35,7 +35,7 @@ struct Target {
 // The baseline document stays in the native process. It never crosses into JS.
 final class Destination {
     let app: NSRunningApplication
-    private let target: Target
+    let target: Target
     private let root: AXUIElement
     private var field: AXUIElement?
     private var expected = ""
@@ -437,5 +437,9 @@ final class Destination {
         else { throw Failure.unconfirmed }
         expected = after
         return expectedTail
+    }
+
+    func commitLiveSegmentBaseline() {
+        bulkInitialPrefix = expected
     }
 }

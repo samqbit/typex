@@ -38,6 +38,12 @@
 .human {
   --accent: #f59e0b;
 }
+.ocr {
+  --accent: #2dd4bf;
+}
+.cgevent {
+  --accent: #f43f5e;
+}
 button {
   cursor: pointer;
   transition:
@@ -195,7 +201,9 @@ h2 {
 }
 .external .mode-art,
 .bulk .mode-art,
-.human .mode-art {
+.human .mode-art,
+.ocr .mode-art,
+.cgevent .mode-art {
   width: 51%;
   right: -3%;
 }
@@ -300,6 +308,36 @@ p {
 }
 .human .primary:hover {
   background: #fbbf24;
+}
+.ocr .secondary {
+  color: #99f6e4;
+  border-color: #0f766e;
+  background: #0b2926;
+}
+.ocr .secondary:hover {
+  background: #134e4a;
+}
+.ocr .primary {
+  background: #2dd4bf;
+  color: #04201c;
+}
+.ocr .primary:hover {
+  background: #5eead4;
+}
+.cgevent .secondary {
+  color: #fecdd3;
+  border-color: #9f1239;
+  background: #330c18;
+}
+.cgevent .secondary:hover {
+  background: #4c1123;
+}
+.cgevent .primary {
+  background: #f43f5e;
+  color: #26050c;
+}
+.cgevent .primary:hover {
+  background: #fb7185;
 }
 .speed {
   margin-top: 20px;

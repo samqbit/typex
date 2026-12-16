@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { BarChart3, LayoutDashboard, Keyboard, Cable, Zap, UserCheck, Settings as Gear, HardDrive } from 'lucide-react'
+import { BarChart3, LayoutDashboard, Keyboard, Cable, Zap, UserCheck, ScanText, Settings as Gear, HardDrive } from 'lucide-react'
 import { Dashboard } from './pages/Dashboard.tsx'
 import { Performance } from './pages/Performance.tsx'
 import { Settings } from './pages/Settings.tsx'
@@ -7,7 +7,8 @@ import { Benchmark } from './modes/benchmark/Benchmark.tsx'
 import { External } from './modes/external/External.tsx'
 import { Bulk } from './modes/bulk/Bulk.tsx'
 import { Human } from './modes/human/Human.tsx'
-import { defaults, type Passage } from './settings/config.ts'
+import { LiveOcr } from './modes/ocr/LiveOcr.tsx'
+import { defaults, featureFlags, type Passage } from './settings/config.ts'
 import type { Mode, Page, Result } from './types/app.ts'
 
 const links = [
@@ -16,6 +17,7 @@ const links = [
   ['external', 'External', Cable],
   ['bulk', 'Bulk', Zap],
   ['human', 'Human', UserCheck],
+  ['ocr', 'Live OCR', ScanText],
   ['performance', 'Performance', BarChart3],
 ] as const
 
@@ -25,6 +27,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('native')
   const [speed, setSpeed] = useState<number>(defaults.speed)
   const [passage, setPassage] = useState<Passage>(defaults.passage)
+  const [cgeventEnabled, setCgeventEnabled] = useState<boolean>(featureFlags.cgeventEngineEnabled)
   const [history, setHistory] = useState<Result[]>([])
   const save = useCallback((item: Result) => setHistory((previous) => [...previous, item]), [])
 
@@ -33,6 +36,7 @@ export default function App() {
     if (next === 'external') setMode('external')
     if (next === 'bulk') setMode('bulk')
     if (next === 'human') setMode('human')
+    if (next === 'ocr') setMode('ocr')
     setPage(next)
     setAutoStart(start)
     window.scrollTo(0, 0)
@@ -90,19 +94,24 @@ export default function App() {
           <Benchmark {...preferences} autoStart={autoStart} history={history} save={save} open={open} />
         )}
         {page === 'external' && (
-          <External {...preferences} history={history} save={save} open={open} />
+          <External {...preferences} history={history} save={save} open={open} useCgEventTransport={cgeventEnabled} />
         )}
         {page === 'bulk' && (
-          <Bulk passage={passage} history={history} save={save} open={open} />
+          <Bulk passage={passage} history={history} save={save} open={open} useCgEventTransport={cgeventEnabled} />
         )}
         {page === 'human' && (
-          <Human passage={passage} history={history} save={save} open={open} />
+          <Human passage={passage} history={history} save={save} open={open} useCgEventTransport={cgeventEnabled} />
+        )}
+        {page === 'ocr' && (
+          <LiveOcr history={history} save={save} open={open} useCgEventTransport={cgeventEnabled} />
         )}
         {page === 'performance' && <Performance {...analytics} />}
-        {page === 'settings' && <Settings {...preferences} />}
+        {page === 'settings' && (
+          <Settings {...preferences} cgeventEnabled={cgeventEnabled} setCgeventEnabled={setCgeventEnabled} />
+        )}
       </main>
       <footer className="shell flex justify-between items-center">
-        <span>TypeX v0.1.0</span>
+        <span>TypeX v0.2.0</span>
         <span className="flex gap-2 items-center">
           <HardDrive size={14} />
           Local session

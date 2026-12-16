@@ -23,10 +23,12 @@ export function useHuman(
   target: string,
   config: HumanConfig,
   save: (result: Result) => void,
+  useCgEventTransport = false,
 ) {
+  const transport = useCgEventTransport ? 'cgevent' : 'accessibility'
   const adapterRef = useRef<HumanHostAdapter | null>(null)
   if (!adapterRef.current) {
-    adapterRef.current = new MacHumanAdapter(desktopBridge())
+    adapterRef.current = new MacHumanAdapter(desktopBridge(), transport)
   }
   const controllerRef = useRef<HumanController | null>(null)
 
@@ -71,6 +73,20 @@ export function useHuman(
       setError(cause instanceof Error ? cause.message : errors.transport)
     }
   }, [])
+
+  useEffect(() => {
+    const adapter = adapterRef.current
+    if (!adapter || !adapter.setTransport || adapter.getTransport?.() === transport) return
+    if (phase !== 'idle') return
+    void (async () => {
+      if (connected) {
+        await adapter.disconnect().catch(() => {})
+        setConnected(null)
+      }
+      adapter.setTransport?.(transport)
+      await refresh(false)
+    })()
+  }, [connected, phase, refresh, transport])
 
   useEffect(() => {
     void refresh(false)
@@ -213,12 +229,21 @@ export function useHuman(
                 consistency: config.consistency,
                 expectedChars: measurement.expectedChars,
                 attemptedChars: measurement.attemptedChars,
+                verifiedEnteredChars: measurement.verifiedEnteredChars,
                 verifiedChars: measurement.verifiedChars,
+                rawWpm: measurement.rawWpm,
+                netWpm: measurement.netWpm,
                 grossWpm: measurement.grossWpm,
                 grossTypingMs: measurement.grossTypingMs,
+                activeTypingMs: measurement.activeTypingMs,
+                recoveryDurationMs: measurement.recoveryDurationMs,
                 correctionOverheadMs: measurement.correctionOverheadMs,
                 correctionOverheadPct: measurement.correctionOverheadPct,
+                recommendedMaxWpm: measurement.recommendedMaxWpm,
+                verificationSaturated: measurement.verificationSaturated,
                 errorsIntroduced: measurement.errorsIntroduced,
+                intentionalMistakes: measurement.intentionalMistakes,
+                accidentalMismatches: measurement.accidentalMismatches,
                 errorsCorrected: measurement.errorsCorrected,
                 uncorrectedErrors: measurement.uncorrectedErrors,
                 rawCorrect: measurement.rawCorrect,
@@ -226,10 +251,14 @@ export function useHuman(
                 finalCorrect: measurement.finalCorrect,
                 finalDenominator: measurement.finalDenominator,
                 rawAccuracy: measurement.rawAccuracy,
+                firstAttemptAccuracy: measurement.firstAttemptAccuracy,
                 finalAccuracy: measurement.finalAccuracy,
                 correctionDelayMs: measurement.correctionDelayMs,
                 timingCV: measurement.timingCV,
                 pauseDurationMs: measurement.pauseDurationMs,
+                burstCount: measurement.burstCount,
+                shortPauseCount: measurement.shortPauseCount,
+                longPauseCount: measurement.longPauseCount,
               },
             })
           }
@@ -328,6 +357,7 @@ export function useHuman(
   )
 
   return {
+    transport,
     availability,
     connected,
     phase,
